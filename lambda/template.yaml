@@ -1,0 +1,235 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Chat-Backend-sam-app
+
+  Sample SAM Template for Chat-Backend-sam-app
+
+# More info about Globals: https://github.com/awslabs/serverless-application-model/blob/master/docs/globals.rst
+Globals:
+  Function:
+    Timeout: 900
+    MemorySize: 2048
+
+Conditions:
+  IsProd: !Equals [!Ref Stage, "prod"]
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Deployment stage (dev/prod).
+
+Resources:
+################### Lambda Functions ######################
+  NonTechEvalOrchastrator:
+    Type: AWS::Serverless::Function
+    FunctionName: !Sub Eval-NonTechEvalOrchastrator-${Stage}
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: ["non_tech_eval.lambda_handler"]
+      Architectures:
+        - x86_64
+      Role: !ImportValue
+        Fn::Sub: EvalExecutionRole-${Stage}
+      Environment:
+        Variables:
+          FUNCTION: "non_tech_eval.lambda_handler"
+          ACCURACY: !Ref NonTechEvalAccFunction
+          COST: !Ref NonTechEvalCostFunction
+          RESPONSIVENESS: !Ref NonTechEvalResFunction
+          CHAT_HIST_TABLE_NAME: !ImportValue
+            Fn::Sub: QueryOutputTable-${Stage}
+          AGG_EVAL_TABLE_NAME: !ImportValue
+            Fn::Sub: AggMetricsTable-${Stage}
+      Events:
+        NonTechEvalSchedule:
+          Type: Schedule
+          Properties: 
+            Schedule: cron(0 21 * * ? *)
+            Enabled: true
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: src/eval_metrics
+      DockerTag: latest
+
+  NonTechEvalAccFunction:
+    Type: AWS::Serverless::Function
+    FunctionName: !Sub Eval-NonTechEvalAcc-${Stage}
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: ["non_tech_eval_accuracy.lambda_handler"]
+      Architectures:
+        - x86_64
+      Role: !ImportValue
+        Fn::Sub: EvalExecutionRole-${Stage}
+      Environment:
+        Variables:
+          FUNCTION: "non_tech_eval_accuracy.lambda_handler"
+          CHAT_HIST_TABLE_NAME: !ImportValue
+            Fn::Sub: QueryOutputTable-${Stage}
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: src/eval_metrics
+      DockerTag: latest
+
+  NonTechEvalCostFunction:
+    Type: AWS::Serverless::Function
+    FunctionName: !Sub Eval-NonTechEvalCost-${Stage}
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: ["non_tech_eval_cost.lambda_handler"]
+      Architectures:
+        - x86_64
+      Role: !ImportValue
+        Fn::Sub: EvalExecutionRole-${Stage}
+      Environment:
+        Variables:
+          FUNCTION: "non_tech_eval_cost.lambda_handler"
+          CHAT_HIST_TABLE_NAME: !ImportValue
+            Fn::Sub: QueryOutputTable-${Stage}      
+    Metadata:
+        Dockerfile: Dockerfile
+        DockerContext: src/eval_metrics
+        DockerTag: latest
+
+  NonTechEvalResFunction:
+    Type: AWS::Serverless::Function
+    FunctionName: !Sub Eval-NonTechEvalRes-${Stage}
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: ["non_tech_eval_responsiveness.lambda_handler"]
+      Architectures:
+        - x86_64
+      Role: !ImportValue
+        Fn::Sub: EvalExecutionRole-${Stage}
+      Environment:
+        Variables:
+          FUNCTION: "non_tech_eval_responsiveness.lambda_handler"
+          CHAT_HIST_TABLE_NAME: !ImportValue
+            Fn::Sub: QueryOutputTable-${Stage}       
+    Metadata:
+        Dockerfile: Dockerfile
+        DockerContext: src/eval_metrics
+        DockerTag: latest
+  
+  TechEvalOrchastrator:
+    Type: AWS::Serverless::Function
+    FunctionName: !Sub Eval-TechEvalOrchastrator-${Stage}
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: ["tech_eval.lambda_handler"]
+      Architectures:
+        - x86_64
+      Role: !ImportValue
+        Fn::Sub: EvalExecutionRole-${Stage}
+      Environment:
+        Variables:
+          FUNCTION: "tech_eval.lambda_handler"
+          CHAT_HIST_TABLE_NAME: !ImportValue
+            Fn::Sub: QueryOutputTable-${Stage}
+          AGG_EVAL_TABLE_NAME: !ImportValue
+            Fn::Sub: AggMetricsTable-${Stage}
+      Events:
+        TechEvalSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 22 * * ? *)
+            Enabled: true
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: src/eval_metrics
+      DockerTag: latest
+
+  TechEvalAnsRelFunction:
+    Type: AWS::Serverless::Function
+    FunctionName: !Sub Eval-TechEvalAnsRel-${Stage}
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: ["tech_eval_answer_relevancy.lambda_handler"]
+      Architectures:
+        - x86_64
+      Role: !ImportValue
+        Fn::Sub: EvalExecutionRole-${Stage}
+      Environment:
+        Variables:
+          FUNCTION: "tech_eval_answer_relevancy.lambda_handler"
+          CHAT_HIST_TABLE_NAME: !ImportValue
+            Fn::Sub: QueryOutputTable-${Stage}
+          DEEPEVAL_TELEMETRY_PATH: "/tmp/.deepeval_telemtry.txt"
+      Events:
+        AREvaluationEvent:
+          Type: SQS
+          Properties:
+            Queue: !ImportValue
+              Fn::Sub: SendToAREvaluationQueueArn-${Stage}
+            BatchSize: 10  # Adjust as needed
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: src/eval_metrics
+      DockerTag: latest
+
+  TechEvalContRelFunction:
+    Type: AWS::Serverless::Function
+    FunctionName: !Sub Eval-TechEvalContRel-${Stage}
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: ["tech_eval_contextual_relevancy.lambda_handler"]
+      Architectures:
+        - x86_64
+      Role: !ImportValue
+        Fn::Sub: EvalExecutionRole-${Stage}
+      Environment:
+        Variables:
+          FUNCTION: "tech_eval_contextual_relevancy.lambda_handler"
+          CHAT_HIST_TABLE_NAME: !ImportValue
+            Fn::Sub: QueryOutputTable-${Stage}
+          DEEPEVAL_TELEMETRY_PATH: "/tmp/.deepeval_telemtry.txt"
+      Events:
+        CREvaluationEvent:
+          Type: SQS
+          Properties:
+            Queue: !ImportValue
+              Fn::Sub: SendToCREvaluationQueueArn-${Stage}
+            BatchSize: 10  # Adjust as needed
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: src/eval_metrics
+      DockerTag: latest
+
+  TechEvalFaithFunction:
+    Type: AWS::Serverless::Function
+    FunctionName: !Sub Eval-TechEvalFaith-${Stage}
+    Properties:
+      PackageType: Image
+      ImageConfig:
+        Command: ["tech_eval_faithfulness.lambda_handler"]
+      Architectures:
+        - x86_64
+      Role: !ImportValue
+        Fn::Sub: EvalExecutionRole-${Stage}
+      Environment:
+        Variables:
+          FUNCTION: "tech_eval_faithfulness.lambda_handler"
+          CHAT_HIST_TABLE_NAME: !ImportValue
+            Fn::Sub: QueryOutputTable-${Stage}
+          DEEPEVAL_TELEMETRY_PATH: "/tmp/.deepeval_telemtry.txt"
+      Events:
+        FFEvaluationEvent:
+          Type: SQS
+          Properties:
+            Queue: !ImportValue
+              Fn::Sub: SendToFFEvaluationQueueArn-${Stage}
+            BatchSize: 10  # Adjust as needed
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: src/eval_metrics
+      DockerTag: latest
